@@ -2,7 +2,11 @@
 
 A desktop app for macOS, Windows, and Linux that plays a real binaural beat under an Indian instrumental bed.
 
-The beat is two pure tones. The left ear hears 200 Hz. The right ear hears 200 Hz plus the beat you chose. Headphones are required. The bansuri, sitar, jala taranga, tanpura, nature, and ambient beds are the same sample in both ears, so they cannot smear or replace the beat.
+The beat is two pure tones. The left ear hears 200 Hz. The right ear hears 200 Hz plus the beat you chose. Headphones are required. Every built-in piece is the same sample in both ears, so the music cannot smear or replace the beat.
+
+Twenty-four pieces are stored in the app: pure tone, tanpura, harmonium, rudra veena, night raga, bass bansuri, high bansuri, shehnai, sitar, sarod, saraswati veena, santoor, swarmandal, esraj, dilruba, jala taranga, tabla, mridangam, manjira, natural sound, rain and bell, ocean, forest dusk, and ambient music. They are original synthesis, not recordings.
+
+You can also open your own instrumental. The app converts it before playback. The left ear keeps the recording. The right ear is that same recording shifted up by exactly the beat you chose, so every note beats at that rate. A pitch change would make low notes beat slower than high notes, so the shift is a fixed number of hertz. The 200 Hz pair is not added on top of a converted track. The first 10 minutes of a long file are used, then the track loops until the session ends. Wav, mp3, ogg, flac, and m4a can be read. The file never leaves the computer.
 
 ## What you can choose
 
@@ -19,7 +23,7 @@ A safety line stays in the header and the footer. A second screen appears before
 
 ## Why the beat is not made by ACE-Step or Naadn Brahma
 
-ACE-Step and Naadn Brahma generate music with a neural model. That music does not lock an exact frequency into each ear. This app needs that lock, so the beat is a pair of sine oscillators and the instruments are synthesized in the app. It runs offline, with no GPU and no downloaded model.
+ACE-Step and Naadn Brahma generate music with a neural model. That music does not lock an exact frequency into each ear. This app needs that lock, so a built-in piece uses a pair of sine oscillators, and a file you open is shifted by a measured constant-hertz stage. Both run offline, with no GPU and no downloaded model.
 
 The beds are original synthesis in the spirit of those instruments. They are not recordings.
 
@@ -39,7 +43,7 @@ npm start
 
 If the window does not open because the Electron binary is missing, download it with `node node_modules/electron/install.js` and run `npm start` again.
 
-`npm test` renders the sine pair and checks three things: the left channel peaks at 200 Hz, the right channel peaks at 240 Hz for a 40 Hz beat, and the loudness pulse is at the beat rate. It also checks that every bed is finite, loops from silence to silence, and is copied identically to both ears.
+`npm test` renders the sine pair and checks three things: the left channel peaks at 200 Hz, the right channel peaks at 240 Hz for a 40 Hz beat, and the loudness pulse is at the beat rate. It checks that a converted instrumental keeps 200 Hz and 500 Hz on the left and moves them to 240 Hz and 540 Hz on the right. It also checks that every built-in piece is finite, loops from silence to silence, and is copied identically to both ears.
 
 `npm run dev` opens the app with a live reload.
 

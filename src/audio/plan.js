@@ -56,50 +56,35 @@ export const GOALS = [
   },
 ];
 
+/** Original synthesis, stored in the app. None of these is a recording. */
 export const BEDS = [
-  {
-    id: "pure",
-    name: "Pure tone",
-    sanskrit: "शुद्ध स्वर",
-    blurb: "Only the two binaural tones. Nothing else in the mix.",
-  },
-  {
-    id: "bansuri",
-    name: "Bass bansuri",
-    sanskrit: "बांसुरी",
-    blurb: "A slow Yaman alap on a low bansuri, the same in both ears.",
-  },
-  {
-    id: "sitar",
-    name: "Soft sitar",
-    sanskrit: "सितार",
-    blurb: "Sparse plucked notes over a quiet Sa drone.",
-  },
-  {
-    id: "jalataranga",
-    name: "Jala taranga",
-    sanskrit: "जलतरंग",
-    blurb: "Porcelain bowls struck one at a time.",
-  },
-  {
-    id: "tanpura",
-    name: "Tanpura",
-    sanskrit: "तानपुरा",
-    blurb: "A four-string Sa–Pa drone under the beat.",
-  },
-  {
-    id: "nature",
-    name: "Natural sound",
-    sanskrit: "प्रकृति",
-    blurb: "Wind, a few water drops, and one distant bird.",
-  },
-  {
-    id: "ambient",
-    name: "Ambient music",
-    sanskrit: "परिवेश",
-    blurb: "A soft Sa–Ga–Pa pad with a tanpura underneath.",
-  },
+  { id: "pure", name: "Pure tone", sanskrit: "शुद्ध स्वर", group: "Tone", mark: "tone", blurb: "Only the two binaural tones. Nothing else in the mix." },
+  { id: "tanpura", name: "Tanpura", sanskrit: "तानपुरा", group: "Drones", mark: "drone", blurb: "A four-string Sa–Pa drone under the beat." },
+  { id: "harmonium", name: "Harmonium", sanskrit: "हारमोनियम", group: "Drones", mark: "drone", blurb: "A held Sa–Ga–Pa–Ni reed chord with a slow bellows." },
+  { id: "rudra", name: "Rudra veena", sanskrit: "रुद्र वीणा", group: "Drones", mark: "string", blurb: "A very low bowed drone with a jawari buzz." },
+  { id: "night", name: "Night raga", sanskrit: "रात्रि", group: "Drones", mark: "pad", blurb: "A quiet low Sa–Ga–Pa pad." },
+  { id: "bansuri", name: "Bass bansuri", sanskrit: "बांसुरी", group: "Winds", mark: "wind", blurb: "A slow Yaman alap on a low bansuri." },
+  { id: "murali", name: "High bansuri", sanskrit: "मुरली", group: "Winds", mark: "wind", blurb: "A lighter bansuri an octave above the bass flute." },
+  { id: "shehnai", name: "Shehnai", sanskrit: "शहनाई", group: "Winds", mark: "wind", blurb: "A double-reed phrase, brighter than the bansuri." },
+  { id: "sitar", name: "Soft sitar", sanskrit: "सितार", group: "Strings", mark: "string", blurb: "Sparse plucked notes over a quiet Sa drone." },
+  { id: "sarod", name: "Sarod", sanskrit: "सरोद", group: "Strings", mark: "string", blurb: "A few dark low plucks over Sa and Pa." },
+  { id: "veena", name: "Saraswati veena", sanskrit: "वीणा", group: "Strings", mark: "string", blurb: "Long fretted notes with a soft jawari buzz." },
+  { id: "santoor", name: "Santoor", sanskrit: "संतूर", group: "Strings", mark: "string", blurb: "Hammered notes walking up a just scale." },
+  { id: "swarmandal", name: "Swarmandal", sanskrit: "स्वरमण्डल", group: "Strings", mark: "string", blurb: "A harp glissando through the scale." },
+  { id: "esraj", name: "Esraj", sanskrit: "इसराज", group: "Strings", mark: "string", blurb: "A slow bowed phrase with a narrow vibrato." },
+  { id: "dilruba", name: "Dilruba", sanskrit: "दिलरुबा", group: "Strings", mark: "string", blurb: "A higher bowed phrase, a little brighter than the esraj." },
+  { id: "jalataranga", name: "Jala taranga", sanskrit: "जलतरंग", group: "Percussion", mark: "bowl", blurb: "Porcelain bowls struck one at a time." },
+  { id: "tabla", name: "Soft tabla", sanskrit: "तबला", group: "Percussion", mark: "drum", blurb: "A slow, quiet theka." },
+  { id: "mridangam", name: "Mridangam", sanskrit: "मृदंगम", group: "Percussion", mark: "drum", blurb: "Deeper two-headed strokes, slower than the tabla." },
+  { id: "manjira", name: "Manjira", sanskrit: "मंजीरा", group: "Percussion", mark: "bell", blurb: "Small cymbals in pairs." },
+  { id: "nature", name: "Natural sound", sanskrit: "प्रकृति", group: "Nature", mark: "nature", blurb: "Wind, a few water drops, and one distant bird." },
+  { id: "rainbell", name: "Rain and bell", sanskrit: "वर्षा", group: "Nature", mark: "bell", blurb: "Rain, a few drops, and a far temple bell." },
+  { id: "ocean", name: "Ocean", sanskrit: "सागर", group: "Nature", mark: "nature", blurb: "A slow shore, rising and falling." },
+  { id: "forest", name: "Forest dusk", sanskrit: "वन", group: "Nature", mark: "nature", blurb: "Low wind and one two-note call." },
+  { id: "ambient", name: "Ambient music", sanskrit: "परिवेश", group: "Nature", mark: "pad", blurb: "A soft Sa–Ga–Pa pad with a tanpura underneath." },
 ];
+
+export const IMPORTED_BED_ID = "imported";
 
 const GOAL_BY_ID = new Map(GOALS.map((goal) => [goal.id, goal]));
 const BED_IDS = new Set(BEDS.map((bed) => bed.id));
@@ -114,6 +99,10 @@ export function goalById(id) {
 
 export function isBedId(id) {
   return BED_IDS.has(id);
+}
+
+export function isPlayableBed(id) {
+  return id === IMPORTED_BED_ID || BED_IDS.has(id);
 }
 
 /** Local clock. Gamma and Beta stay off from 9:00pm until 6:00am. */
@@ -143,7 +132,7 @@ export function binauralPlan(beatHz, carrierHz = CARRIER_HZ) {
 
 export function assertSession({ goalId, beatHz, durationSec, bedId, date }) {
   const goal = goalById(goalId);
-  if (!isBedId(bedId)) {
+  if (!isPlayableBed(bedId)) {
     throw new Error(`Unknown sound: ${bedId}`);
   }
   const beat = roundHz(beatHz);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BEDS, GOALS, assertSession, binauralPlan, isWindingDownHour, renderBinaural } from "../src/audio/plan.js";
 import { duplicateMono, renderBed } from "../src/audio/beds.js";
+import { binauralizeTrack } from "../src/audio/shift.js";
 
 const day = new Date(2026, 11, 13, 10, 0, 0);
 const night = new Date(2026, 11, 13, 22, 30, 0);
@@ -74,8 +75,55 @@ test("rendered sines stay in their own ear and pulse at the beat rate", () => {
   assert.ok(atBeat > atWrong * 8, `beat ratio ${atBeat / atWrong}`);
 });
 
+test("an imported track is a session and still obeys the night rule", () => {
+  const session = assertSession({
+    goalId: "gamma",
+    beatHz: 40,
+    durationSec: 25 * 60,
+    bedId: "imported",
+    date: day,
+  });
+  assert.equal(session.bedId, "imported");
+  assert.equal(session.plan.beatHz, 40);
+  assert.throws(
+    () => assertSession({ goalId: "gamma", beatHz: 40, durationSec: 25 * 60, bedId: "imported", date: night }),
+    (error) => error.code === "NIGHT_BLOCK",
+  );
+  assert.throws(() => assertSession({ goalId: "alpha", beatHz: 10, durationSec: 20 * 60, bedId: "missing", date: day }));
+});
+
+test("a shifted instrumental keeps 200 Hz on the left and puts 240 Hz on the right", () => {
+  const sampleRate = 44100;
+  const seconds = 3;
+  const count = sampleRate * seconds;
+  const mono = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const t = i / sampleRate;
+    mono[i] = 0.25 * Math.sin(2 * Math.PI * 200 * t) + 0.25 * Math.sin(2 * Math.PI * 500 * t);
+  }
+  const { left, right } = binauralizeTrack(mono, sampleRate, 40);
+  assert.equal(left.length, count);
+  assert.equal(right.length, count);
+  for (let i = 0; i < count; i += 1) {
+    assert.equal(left[i], mono[i]);
+    assert.ok(Number.isFinite(right[i]));
+  }
+  assert.ok(goertzel(left, sampleRate, 200) > goertzel(left, sampleRate, 240) * 40);
+  assert.ok(goertzel(right, sampleRate, 240) > goertzel(right, sampleRate, 200) * 40);
+  assert.ok(goertzel(right, sampleRate, 240) > goertzel(right, sampleRate, 160) * 40);
+  assert.ok(goertzel(right, sampleRate, 540) > goertzel(right, sampleRate, 500) * 40);
+  assert.ok(goertzel(right, sampleRate, 540) > goertzel(right, sampleRate, 600) * 20);
+
+  const pure = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) pure[i] = 0.4 * Math.sin((2 * Math.PI * 200 * i) / sampleRate);
+  const shifted = binauralizeTrack(pure, sampleRate, 40);
+  const env = envelope(shifted.left, shifted.right, sampleRate);
+  assert.ok(goertzel(env, sampleRate, 40) > goertzel(env, sampleRate, 8) * 8);
+});
+
 test("instrument beds are finite, loop cleanly, and are identical in both ears", () => {
-  assert.equal(BEDS.length, 7);
+  assert.ok(BEDS.length >= 20, `catalog has ${BEDS.length}`);
+  assert.equal(new Set(BEDS.map((bed) => bed.id)).size, BEDS.length);
   for (const bed of BEDS) {
     const mono = renderBed(bed.id, 22050);
     const { left, right } = duplicateMono(mono);

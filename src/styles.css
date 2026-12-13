@@ -103,7 +103,9 @@ button, input { font: inherit; color: inherit; }
 .panel {
   min-height: 0;
   overflow: auto;
-  padding: 18px 18px 24px;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px 16px;
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
@@ -118,6 +120,7 @@ button, input { font: inherit; color: inherit; }
 }
 
 .goals, .beds { display: grid; gap: 8px; }
+.goals { grid-template-columns: 1fr 1fr; }
 
 .plaque, .bed, .chip, .ghost, .solid, .play {
   border: 1px solid var(--line);
@@ -165,6 +168,83 @@ button, input { font: inherit; color: inherit; }
 
 .bed strong, .bed small { display: block; }
 .bed strong { font-weight: 500; font-size: 14px; }
+
+.library {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  margin-top: 8px;
+  padding-right: 4px;
+}
+
+.group-label {
+  margin: 8px 2px 0;
+  color: var(--gold);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.import-box {
+  margin-top: 12px;
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 10px 10px;
+}
+
+.import-box.on {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, rgba(226, 177, 90, 0.16), rgba(226, 177, 90, 0.05));
+}
+
+.import-box h2 { margin-bottom: 0; }
+
+.file {
+  position: relative;
+  display: block;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 8px 10px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.file input:disabled { cursor: not-allowed; }
+
+.import-name {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.import-actions { display: flex; gap: 8px; }
+.import-actions .chip { flex: 1; }
+.import-actions .ghost { padding: 8px 10px; }
+
+.track-error {
+  margin: 0;
+  color: var(--ivory);
+  background: rgba(196, 69, 45, 0.18);
+  border: 1px solid rgba(196, 69, 45, 0.5);
+  border-radius: 12px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
 
 .bed svg, .bed path, .bed ellipse, .bed circle {
   width: 32px;
@@ -387,6 +467,7 @@ button:focus-visible, input:focus-visible {
   .stage { grid-template-columns: 1fr; }
   .panel, .session { border: 0; border-top: 1px solid var(--line); }
   .hero { min-height: 520px; }
+  .library { flex: none; max-height: 420px; }
   .safety-bar { align-items: flex-start; flex-direction: column; }
   .veil { top: 92px; bottom: 92px; }
 }
