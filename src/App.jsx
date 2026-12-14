@@ -1,9 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BEDS, GOALS, goalById, isWindingDownHour } from "./audio/plan.js";
+import { useEffect, useRef, useState } from "react";
+import { BEDS, GOALS, binauralPlan, goalById, isWindingDownHour } from "./audio/plan.js";
+import { TONE_DB_DEFAULT, TONE_DB_MAX, TONE_DB_MIN } from "./audio/tones.js";
 import { SessionEngine } from "./audio/engine.js";
 import { mountBrain } from "./scene/brain.js";
-import { decodeInstrumental, fadeLoopEdges } from "./audio/import.js";
-import { binauralizeTrack } from "./audio/shift.js";
+import { decodeInstrumental } from "./audio/import.js";
+import thumbBansuri from "./assets/thumbs/thumb-bansuri.jpg";
+import thumbHarmonium from "./assets/thumbs/thumb-harmonium.jpg";
+import thumbSantoor from "./assets/thumbs/thumb-santoor.jpg";
+import thumbShehnai from "./assets/thumbs/thumb-shehnai.jpg";
+import thumbSitar from "./assets/thumbs/thumb-sitar.jpg";
+import thumbTabla from "./assets/thumbs/thumb-tabla.jpg";
+import thumbTanpura from "./assets/thumbs/thumb-tanpura.jpg";
+import thumbVeena from "./assets/thumbs/thumb-veena.jpg";
+
+const APP_VERSION = "1.2.2";
+const THUMBS = {
+  bansuri: thumbBansuri,
+  harmonium: thumbHarmonium,
+  santoor: thumbSantoor,
+  shehnai: thumbShehnai,
+  sitar: thumbSitar,
+  tabla: thumbTabla,
+  tanpura: thumbTanpura,
+  veena: thumbVeena,
+};
 
 const BED_GROUPS = [];
 for (const bed of BEDS) {
@@ -13,23 +33,29 @@ for (const bed of BEDS) {
 }
 
 export function App() {
-  const [goalId, setGoalId] = useState("gamma");
+  const bridge = typeof window !== "undefined" ? window.superIntelligence : null;
+  const [goalId, setGoalId] = useState(() => (isWindingDownHour(new Date()) ? "alpha" : "beta"));
   const [beats, setBeats] = useState(() => Object.fromEntries(GOALS.map((goal) => [goal.id, goal.defaultBeat])));
-  const [bedId, setBedId] = useState("tanpura");
+  const [bedId, setBedId] = useState("rec-sitar");
   const [minutes, setMinutes] = useState(25);
-  const [tone, setTone] = useState(0.62);
-  const [bedLevel, setBedLevel] = useState(0.4);
+  const [bedLevel, setBedLevel] = useState(0.8);
+  const [toneDb, setToneDb] = useState(TONE_DB_DEFAULT);
+  const [notchOn, setNotchOn] = useState(false);
+  const [noiseOn, setNoiseOn] = useState(false);
+  const [comparison, setComparison] = useState(false);
   const [track, setTrack] = useState(null);
   const [useTrack, setUseTrack] = useState(false);
   const [reading, setReading] = useState(false);
-  const [converting, setConverting] = useState(false);
-  const [rendered, setRendered] = useState(null);
   const [trackError, setTrackError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [running, setRunning] = useState(null);
   const [notice, setNotice] = useState("");
   const [clock, setClock] = useState(() => new Date());
+  const [version, setVersion] = useState(bridge?.version || APP_VERSION);
+  const [update, setUpdate] = useState(null);
+  const [updateNote, setUpdateNote] = useState("");
+  const [checking, setChecking] = useState(false);
   const engineRef = useRef(null);
   const canvasRef = useRef(null);
   const brainRef = useRef(null);
@@ -37,15 +63,25 @@ export function App() {
   const goal = goalById(goalId);
   const beatHz = beats[goalId];
   const night = isWindingDownHour(clock);
-  const blocked = night && goal.nightBlocked;
-  const plan = useMemo(() => ({ leftHz: 200, rightHz: 200 + beatHz, beatHz }), [beatHz]);
+  const blocked = night && goal.nightBlocked && !comparison;
+  const ears = binauralPlan(comparison ? 0 : beatHz, goal.carrierHz);
   const selectedBed = BEDS.find((bed) => bed.id === bedId);
-  const trackBusy = useTrack && !trackError && (reading || converting || !rendered || rendered.beatHz !== beatHz);
+  const activeBed = useTrack ? null : selectedBed;
+  const trackBusy = useTrack && (reading || !track);
 
   useEffect(() => {
     engineRef.current = new SessionEngine();
     return () => engineRef.current?.stop("stopped");
   }, []);
+
+  useEffect(() => {
+    if (!bridge?.getBuild) return undefined;
+    let cancel = false;
+    bridge.getBuild().then((info) => {
+      if (!cancel && info?.version) setVersion(info.version);
+    }).catch(() => {});
+    return () => { cancel = true; };
+  }, [bridge]);
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(new Date()), 1000);
@@ -71,40 +107,9 @@ export function App() {
   }, [goal.color]);
 
   useEffect(() => {
-    if (!track) {
-      setRendered(null);
-      setConverting(false);
-      return undefined;
-    }
-    setConverting(true);
-    let cancel = false;
-    const handle = window.setTimeout(() => {
-      try {
-        const stereo = binauralizeTrack(track.samples, track.sampleRate, beatHz);
-        fadeLoopEdges(stereo.left, track.sampleRate);
-        fadeLoopEdges(stereo.right, track.sampleRate);
-        if (cancel) return;
-        setRendered(stereo);
-        setTrackError("");
-      } catch (error) {
-        if (!cancel) {
-          setRendered(null);
-          setTrackError(error.message);
-        }
-      } finally {
-        if (!cancel) setConverting(false);
-      }
-    }, 160);
-    return () => {
-      cancel = true;
-      window.clearTimeout(handle);
-    };
-  }, [track, beatHz]);
-
-  useEffect(() => {
     if (!running) return;
     const active = goalById(running.goalId);
-    if (active.nightBlocked && isWindingDownHour(clock)) {
+    if (active.nightBlocked && !running.comparison && isWindingDownHour(clock)) {
       engineRef.current?.stop("night");
     }
     if (clock.getTime() >= running.endsAt) {
@@ -130,7 +135,7 @@ export function App() {
     setTrackError("");
     try {
       const decoded = await decodeInstrumental(await file.arrayBuffer());
-      setTrack({ name: file.name, ...decoded });
+      setTrack({ name: file.name, left: decoded.left, right: decoded.right, sampleRate: decoded.sampleRate, trimmed: decoded.trimmed });
       setUseTrack(true);
     } catch (error) {
       setTrackError(error.message);
@@ -147,12 +152,8 @@ export function App() {
 
   async function confirmStart() {
     if (!agreed || blocked) return;
-    if (useTrack && trackError) {
-      setNotice(trackError);
-      return;
-    }
-    if (useTrack && (converting || !rendered || rendered.beatHz !== beatHz)) {
-      setNotice("The track is still converting.");
+    if (useTrack && (!track || trackError)) {
+      setNotice(trackError || "Choose an instrumental track first.");
       return;
     }
     setNotice("");
@@ -162,26 +163,30 @@ export function App() {
         beatHz,
         durationSec: minutes * 60,
         bedId: useTrack ? "imported" : bedId,
-        tone,
         bedLevel,
+        toneDb,
+        notch: notchOn,
+        noise: noiseOn,
+        comparison,
         date: new Date(),
-        imported: useTrack ? rendered : null,
+        imported: useTrack ? { left: track.left, right: track.right, sampleRate: track.sampleRate } : null,
         onEnd: (reason) => {
           setRunning(null);
-          if (reason === "complete") setNotice("Session complete. The tones have stopped.");
+          if (reason === "complete") setNotice("Session complete. The sound has stopped.");
           if (reason === "night") setNotice("It is late. Gamma and Beta have stopped.");
         },
       });
       setRunning({
         goalId,
+        comparison: session.plan.comparison,
         endsAt: Date.now() + session.durationSec * 1000,
         durationSec: session.durationSec,
-        plan: session.plan,
+        beatHz: session.plan.beatHz,
       });
       setModalOpen(false);
       setAgreed(false);
     } catch (error) {
-      setNotice(error.message);
+      if (error.code !== "CANCELLED") setNotice(error.message);
       setModalOpen(false);
     }
   }
@@ -189,25 +194,53 @@ export function App() {
   function stopSession() {
     setNotice("");
     engineRef.current?.stop("stopped");
+    setRunning(null);
   }
 
   function setBeat(value) {
     setBeats((current) => ({ ...current, [goalId]: Number(value) }));
   }
 
+  async function onCheckUpdate() {
+    if (!bridge?.checkUpdate) {
+      setUpdateNote("Update check runs in the installed app.");
+      return;
+    }
+    setChecking(true);
+    setUpdateNote("Checking the repository…");
+    try {
+      const result = await bridge.checkUpdate();
+      setUpdate(result);
+      setUpdateNote(result.updateAvailable ? "An update is available." : "This is the latest version.");
+    } catch (error) {
+      setUpdateNote(error.message || "The repository could not be reached.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function onInstallUpdate() {
+    if (!bridge?.installUpdate) return;
+    setUpdateNote("Updating from the repository. The app will close and open again.");
+    bridge.installUpdate().catch((error) => setUpdateNote(error.message));
+  }
+
+  function openCredit(url) {
+    if (bridge?.openExternal) bridge.openExternal(url);
+    else window.open(url, "_blank", "noopener");
+  }
+
   const remainingMs = running ? Math.max(0, running.endsAt - clock.getTime()) : minutes * 60 * 1000;
   const fraction = running ? remainingMs / (running.durationSec * 1000) : 1;
   const locked = Boolean(running);
+  const creditBed = activeBed?.credit ? activeBed : null;
 
   return (
     <div className="app">
       <header className="safety-bar">
         <div className="brand">
-          <span className="brand-mark">नाद</span>
-          <div>
-            <strong>Super Intelligence</strong>
-            <em>Binaural studio</em>
-          </div>
+          <span className="brand-mark">मन्त्र</span>
+          <strong>Super Intelligence</strong>
         </div>
         <p className="safety-line">Headphones in both ears. Not a medical device. This session stops by itself.</p>
       </header>
@@ -250,12 +283,14 @@ export function App() {
             </label>
           )}
 
-          <h2>Sound under the beat</h2>
-          <p className="help">{BEDS.length} pieces live in the app. Each one is the same in both ears, so only the two tones make the beat.</p>
+          <h2>Music</h2>
+          <p className="help">
+            The same music plays in both ears. A recording is mixed to one signal first, so the tone is the only difference between the ears. Five recordings are ready. The other pieces are tones shaped in the app.
+          </p>
           <div className={useTrack ? "import-box on" : "import-box"}>
             <h2>Your instrumental</h2>
             <p className="help">
-              Choose any track. The app converts it here. The left ear keeps the recording. The right ear is shifted up by {beatHz} Hz.
+              Choose a track. Both channels become one mix, and that mix plays in each ear. The tones underneath carry the {formatHz(ears.beatHz)} Hz beat.
             </p>
             <label className="file">
               <input
@@ -276,8 +311,7 @@ export function App() {
                   </button>
                   <button type="button" className="ghost" disabled={locked} onClick={clearTrack}>Remove</button>
                 </div>
-                {converting && <p className="help">Converting to a {beatHz} Hz binaural track…</p>}
-                {useTrack && !converting && rendered && <p className="help">Ready. Left ear original, right ear +{beatHz} Hz.</p>}
+                {useTrack && <p className="help">Ready. Both ears play this track. The tones sit underneath.</p>}
               </>
             )}
             {trackError && <p className="track-error">{trackError}</p>}
@@ -298,10 +332,11 @@ export function App() {
                       setUseTrack(false);
                     }}
                   >
-                    <BedGlyph mark={bed.mark} />
+                    <img src={THUMBS[bed.thumb] || thumbTanpura} alt="" />
                     <span>
                       <strong>{bed.name}</strong>
                       <small>{bed.sanskrit}</small>
+                      <em>{bed.raga} · {bed.taal}</em>
                     </span>
                   </button>
                 ))}
@@ -315,30 +350,44 @@ export function App() {
           <canvas ref={canvasRef} className="brain" />
           <div className="hero-card">
             <p className="proof" aria-live="polite">
-              {useTrack ? (
-                <>
-                  Left ear original
-                  <span>Beat {beatHz} Hz</span>
-                  Right ear +{beatHz} Hz
-                </>
-              ) : (
-                <>
-                  Left ear {plan.leftHz.toFixed(1)} Hz
-                  <span>Beat {plan.beatHz} Hz</span>
-                  Right ear {plan.rightHz.toFixed(1)} Hz
-                </>
-              )}
+              Both ears, the same music
+              <span>{ears.comparison ? "No beat" : `Beat ${formatHz(ears.beatHz)} Hz`}</span>
+              Left {formatHz(ears.leftHz)} · Right {formatHz(ears.rightHz)}
             </p>
             <p className="proof-note">
-              {useTrack
-                ? `${track.name} plays inside the app. The left ear is the recording. The right ear is that same recording shifted up by exactly ${beatHz} Hz.`
-                : `${selectedBed.blurb} The music is the same in both ears, so only the two tones make the beat.`}
+              {useTrack ? `${track.name} plays in both ears. ` : `${selectedBed.blurb} `}
+              {ears.comparison
+                ? `A comparison tone at ${formatHz(ears.carrierHz)} Hz plays in both ears, with no beat. `
+                : `Under it, the left ear has a ${formatHz(ears.leftHz)} Hz tone and the right ear has a ${formatHz(ears.rightHz)} Hz tone. `}
+              Lift either cup. That ear should still be playing the music, plus one steady tone. The beat is heard only with both cups on.
             </p>
+            {creditBed && (
+              <p className="credit">
+                While this plays: {creditBed.trackTitle} by {creditBed.credit} via Pixabay.{" "}
+                <button type="button" className="credit-link" onClick={() => openCredit(creditBed.creditUrl)}>
+                  Source
+                </button>
+              </p>
+            )}
             {notice && <p className="notice">{notice}</p>}
           </div>
         </section>
 
         <aside className="panel session">
+          <div className="version-box">
+            <p className="version-line">Version {version}</p>
+            {update?.updateAvailable && <p className="update-flag">Update available</p>}
+            <div className="update-row">
+              <button type="button" className="ghost" disabled={checking || !bridge?.checkUpdate} onClick={onCheckUpdate}>
+                {checking ? "Checking…" : "Check for update"}
+              </button>
+              {update?.updateAvailable && (
+                <button type="button" className="solid" onClick={onInstallUpdate}>Install and restart</button>
+              )}
+            </div>
+            {updateNote && <p className="help">{updateNote}</p>}
+          </div>
+
           <h2>Session</h2>
           <p className="clock" aria-live="polite">{formatClock(remainingMs)}</p>
           <p className="clock-caption">{running ? "Time left. Then silence." : "Choose 15 to 30 minutes."}</p>
@@ -368,30 +417,13 @@ export function App() {
             />
           </label>
           <label className="slider">
-            <span>Tone level</span>
+            <span>Music level</span>
             <input
               type="range"
-              min="0.25"
-              max="1"
-              step="0.01"
-              value={tone}
-              disabled={useTrack}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                setTone(value);
-                engineRef.current?.setTone(value);
-              }}
-            />
-          </label>
-          <label className="slider">
-            <span>Instrument level</span>
-            <input
-              type="range"
-              min="0"
+              min="0.2"
               max="1"
               step="0.01"
               value={bedLevel}
-              disabled={!useTrack && bedId === "pure"}
               onChange={(event) => {
                 const value = Number(event.target.value);
                 setBedLevel(value);
@@ -399,6 +431,38 @@ export function App() {
               }}
             />
           </label>
+          <label className="slider">
+            <span>Tone level {toneDb} dB</span>
+            <input
+              type="range"
+              min={TONE_DB_MIN}
+              max={TONE_DB_MAX}
+              step="1"
+              value={toneDb}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                setToneDb(value);
+                engineRef.current?.setToneDb(value);
+              }}
+            />
+          </label>
+          <p className="help">Start a few minutes before the work, then leave the session on. Effects on thinking are small and differ from person to person.</p>
+          <label className="check">
+            <input type="checkbox" checked={comparison} disabled={locked} onChange={(event) => setComparison(event.target.checked)} />
+            <span>Comparison, no beat. The same tone plays in both ears.</span>
+          </label>
+          {selectedBed?.id !== "pure" || useTrack ? (
+            <label className="check">
+              <input type="checkbox" checked={notchOn} disabled={locked} onChange={(event) => setNotchOn(event.target.checked)} />
+              <span>Ease the music a little around the tone so the tone stays clear.</span>
+            </label>
+          ) : null}
+          {goal.noise && !comparison && (
+            <label className="check">
+              <input type="checkbox" checked={noiseOn} disabled={locked} onChange={(event) => setNoiseOn(event.target.checked)} />
+              <span>Quiet white noise under Gamma. One study used it. Turn it off if you want only music and tones.</span>
+            </label>
+          )}
 
           <button
             type="button"
@@ -410,39 +474,40 @@ export function App() {
               else if (!trackBusy) openModal();
             }}
           >
-            {running ? "Stop" : reading ? "Reading" : trackBusy ? "Converting" : blocked ? "Closed tonight" : "Begin"}
+            {running ? "Stop" : reading ? "Reading" : blocked ? "Closed tonight" : "Begin"}
           </button>
           {blocked && <p className="help">Gamma and Beta stay off from 9pm to 6am. Alpha and Theta are open.</p>}
 
           <ol className="routine">
-            <li>Use 40 Hz Gamma for the hardest stretch of work.</li>
-            <li>Drop to Beta when Gamma feels like too much.</li>
-            <li>Use Alpha or Theta when you want ideas rather than execution.</li>
+            <li>For memory work, use Beta at 15 Hz. Try 20 Hz when you are memorizing.</li>
+            <li>Gamma at 40 Hz is experimental. Leave it if it feels harsh.</li>
+            <li>Alpha is for ideas. Theta is for the evening, and it can make recall worse.</li>
           </ol>
         </aside>
       </div>
 
       <footer className="safety-bar footer">
         <p>
-          Stop if you feel dizzy, anxious, or if your ears ring. Do not use this with epilepsy or while driving.
+          Keep the volume at a comfortable conversation level. Stop if you feel dizzy, anxious, or if your ears ring.
+          People with epilepsy should talk with a doctor first. Do not use this while driving.
           Gamma and Beta stay off from 9pm to 6am. Sessions stay between 15 and 30 minutes. The brain glow does not flash.
         </p>
       </footer>
 
       {modalOpen && (
         <SafetyModal
-          plan={plan}
+          ears={ears}
           minutes={minutes}
           bedName={useTrack ? track.name : selectedBed.name}
           goal={goal}
           blocked={blocked}
           agreed={agreed}
-          imported={useTrack}
           onAgree={setAgreed}
           onCancel={closeModal}
           onStart={confirmStart}
           onChooseAlpha={() => {
             setGoalId("alpha");
+            setComparison(false);
             closeModal();
           }}
         />
@@ -451,7 +516,7 @@ export function App() {
   );
 }
 
-function SafetyModal({ plan, minutes, bedName, goal, blocked, agreed, imported, onAgree, onCancel, onStart, onChooseAlpha }) {
+function SafetyModal({ ears, minutes, bedName, goal, blocked, agreed, onAgree, onCancel, onStart, onChooseAlpha }) {
   useEffect(() => {
     function onKey(event) {
       if (event.key === "Escape") onCancel();
@@ -469,50 +534,30 @@ function SafetyModal({ plan, minutes, bedName, goal, blocked, agreed, imported, 
           <p className="modal-lead">
             It is between 9pm and 6am. {goal.band} stays off so the evening can wind down. Alpha and Theta are still available.
           </p>
-        ) : imported ? (
-          <p className="modal-lead">
-            {goal.band} at {plan.beatHz} Hz, converted from {bedName}, for {minutes} minutes. Then the app goes quiet.
-            The left ear is the recording. The right ear is shifted up by exactly {plan.beatHz} Hz. The 200 Hz pair is not added on top.
-          </p>
         ) : (
           <p className="modal-lead">
-            {goal.band} at {plan.beatHz} Hz, with {bedName.toLowerCase()}, for {minutes} minutes. Then the app goes quiet.
+            {goal.band}{ears.comparison ? ", comparison, no beat" : ` at ${formatHz(ears.beatHz)} Hz`}, with {bedName}, for {minutes} minutes. Then the app goes quiet.
+            Both ears hear the music. The left tone is {formatHz(ears.leftHz)} Hz and the right tone is {formatHz(ears.rightHz)} Hz.
           </p>
         )}
         <div className="ears">
-          {imported ? (
-            <>
-              <div>
-                <span>Left ear</span>
-                <strong>Original</strong>
-              </div>
-              <div className="ears-beat">{plan.beatHz} Hz</div>
-              <div>
-                <span>Right ear</span>
-                <strong>+{plan.beatHz} Hz</strong>
-              </div>
-            </>
-          ) : (
-            <>
-              <div>
-                <span>Left ear only</span>
-                <strong>{plan.leftHz.toFixed(1)} Hz</strong>
-              </div>
-              <div className="ears-beat">{plan.beatHz} Hz</div>
-              <div>
-                <span>Right ear only</span>
-                <strong>{plan.rightHz.toFixed(1)} Hz</strong>
-              </div>
-            </>
-          )}
+          <div>
+            <span>Left ear</span>
+            <strong>{formatHz(ears.leftHz)} Hz</strong>
+          </div>
+          <div className="ears-beat">{ears.comparison ? "same" : `${formatHz(ears.beatHz)} Hz`}</div>
+          <div>
+            <span>Right ear</span>
+            <strong>{formatHz(ears.rightHz)} Hz</strong>
+          </div>
         </div>
         <ul>
-          <li>Speakers will not make this beat. Each ear has to hear its own tone.</li>
+          <li>Speakers will not make this beat. Each ear has to hear its own signal.</li>
           <li>This is not medicine, a diagnosis, or a treatment.</li>
           <li>Do not use it if you have epilepsy, sound sensitivity, or tinnitus.</li>
           <li>Do not use it while driving or doing anything that needs your full attention.</li>
           <li>Stop at once if you feel dizzy, anxious, or if ringing in your ears starts or gets worse.</li>
-          <li>The picture of the brain breathes slowly. It does not flash at {plan.beatHz} Hz.</li>
+          <li>The picture of the brain breathes slowly. It does not flash at the beat rate.</li>
         </ul>
         {!blocked && (
           <label className="agree">
@@ -533,69 +578,9 @@ function SafetyModal({ plan, minutes, bedName, goal, blocked, agreed, imported, 
   );
 }
 
-function BedGlyph({ mark }) {
-  return (
-    <svg viewBox="0 0 32 32" aria-hidden="true">
-      {mark === "wind" && (
-        <>
-          <path d="M4 22c6-1 8-8 14-8s6 4 10 3" />
-          <circle cx="8" cy="20.5" r="1" />
-          <circle cx="12" cy="18" r="1" />
-        </>
-      )}
-      {mark === "string" && (
-        <>
-          <path d="M8 26c3-8 5-14 6-18" />
-          <ellipse cx="20" cy="20" rx="6" ry="4" />
-          <circle cx="23" cy="18.5" r="1.2" />
-        </>
-      )}
-      {mark === "drone" && (
-        <>
-          <path d="M16 4v16" />
-          <ellipse cx="16" cy="23" rx="6" ry="4" />
-          <path d="M12 8h8M13 12h6" />
-        </>
-      )}
-      {mark === "bowl" && (
-        <>
-          <ellipse cx="10" cy="20" rx="5" ry="2.2" />
-          <ellipse cx="18" cy="18" rx="4" ry="1.8" />
-          <ellipse cx="24" cy="21" rx="3.2" ry="1.5" />
-        </>
-      )}
-      {mark === "drum" && (
-        <>
-          <ellipse cx="16" cy="18" rx="8" ry="3" />
-          <path d="M8 18v5c0 2 3.5 4 8 4s8-2 8-4v-5" />
-        </>
-      )}
-      {mark === "bell" && (
-        <>
-          <path d="M12 10c0 6-2 8-2 8h12s-2-2-2-8a4 4 0 0 0-8 0z" />
-          <path d="M14 26h4" />
-        </>
-      )}
-      {mark === "nature" && (
-        <>
-          <path d="M6 22c2-6 4-6 6 0s4 6 6 0 4-6 6 0" />
-          <circle cx="22" cy="10" r="2" />
-        </>
-      )}
-      {mark === "pad" && (
-        <>
-          <path d="M6 18c3-5 5 5 8 0s5 5 8 0 4-4 6 0" />
-          <path d="M6 24c3-3 5 3 8 0s5 3 8 0 4-2 6 0" />
-        </>
-      )}
-      {mark !== "wind" && mark !== "string" && mark !== "drone" && mark !== "bowl" && mark !== "drum" && mark !== "bell" && mark !== "nature" && mark !== "pad" && (
-        <>
-          <path d="M6 16h20" />
-          <path d="M8 16c2-6 4-6 6 0s4 6 6 0 3-4 6 0" />
-        </>
-      )}
-    </svg>
-  );
+function formatHz(value) {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
 function formatClock(ms) {

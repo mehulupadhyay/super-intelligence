@@ -1,31 +1,31 @@
 # Super Intelligence
 
-A desktop app for macOS, Windows, and Linux that plays a real binaural beat under an Indian instrumental bed.
+A desktop app for macOS, Windows, and Linux that plays Indian instrumental music with a quiet binaural tone underneath.
 
-The beat is two pure tones. The left ear hears 200 Hz. The right ear hears 200 Hz plus the beat you chose. Headphones are required. Every built-in piece is the same sample in both ears, so the music cannot smear or replace the beat.
+Both ears hear the same music. A recording is mixed to one signal and copied to both ears, so the only difference between the ears is the tone. The beat is two pure tones: the left ear hears the carrier minus half the beat, and the right ear hears the carrier plus half the beat. Headphones are required. The music is not frequency-shifted. The tone follows the music, so a quiet opening keeps the tone quiet.
 
-Twenty-four pieces are stored in the app: pure tone, tanpura, harmonium, rudra veena, night raga, bass bansuri, high bansuri, shehnai, sitar, sarod, saraswati veena, santoor, swarmandal, esraj, dilruba, jala taranga, tabla, mridangam, manjira, natural sound, rain and bell, ocean, forest dusk, and ambient music. They are original synthesis, not recordings.
+Five Pixabay recordings are stored in the app: sitar with tanpura and sarangi (ShidenBeatsMusic), bansuri and tabla (bineleyas), a tanpura drone (ETHNICsoundscapes), veena in Hameer Kalyan (Saseendran), and harmonium (Saseendran). The creator's name stays on screen while that piece plays. The other pieces are tones shaped in the app, each labelled with its raga or scale and its cycle. They are not studio recordings. Short pieces loop by blending the end into the beginning, so the join is not a fade to silence.
 
-You can also open your own instrumental. The app converts it before playback. The left ear keeps the recording. The right ear is that same recording shifted up by exactly the beat you chose, so every note beats at that rate. A pitch change would make low notes beat slower than high notes, so the shift is a fixed number of hertz. The 200 Hz pair is not added on top of a converted track. The first 10 minutes of a long file are used, then the track loops until the session ends. Wav, mp3, ogg, flac, and m4a can be read. The file never leaves the computer.
+You can also open your own instrumental. Both channels become one mix, and that mix plays in each ear. The first 10 minutes of a long file are used, then the track loops until the session ends. Wav, mp3, ogg, flac, and m4a can be read. The file never leaves the computer.
 
 ## What you can choose
 
-| Goal | Beat | When it fits |
-|---|---|---|
-| Working memory and focus | Gamma, fixed at 40 Hz | Study, coding, hard problems |
-| Active thinking and alertness | Beta, 14–20 Hz | Steady work and long-term memory |
-| Creativity | Alpha, 8–12 Hz | Brainstorming |
-| Association | Theta, 5–7 Hz | Quieter, more open thinking |
+| Goal | Beat | Carrier | What the studies support |
+|---|---|---|---|
+| Working memory | Beta, default 15 Hz, range 14–20 | 250 Hz | 15 Hz helped a memory task in two small studies. 20 Hz helped recall in one. 16 Hz did not help sustained attention. |
+| High alert | Gamma, fixed at 40 Hz | 340 Hz | One study found better general attention with this carrier and quiet noise. Others found no memory change. |
+| Idea generation | Alpha, 8–12 Hz, default 10 | 200 Hz | More ideas in one study, only in some people. Not a memory setting. |
+| Winding down | Theta, 5–7 Hz, default 6 | 200 Hz | Near 5 Hz, recall got worse in controlled studies. For the evening, not for study. |
 
-Sessions are 15 to 30 minutes, from a row of presets or a slider. The app fades out and stops by itself. Gamma and Beta cannot start from 9pm to 6am.
+The tone sits about 16 dB under the music, and you can move it between −25 and −10 dB. A comparison control plays the carrier in both ears with no beat. Gamma can add a very quiet white noise. Sessions are 15 to 30 minutes. Gamma and Beta cannot start from 9pm to 6am. A comparison session can.
+
+Effects on thinking in the published studies are small, inconsistent, and different from person to person. Entrainment of brain waves is not established. This is a low-risk thing to try on yourself, not a proven way to think better.
 
 A safety line stays in the header and the footer. A second screen appears before any sound, and the tones start only after you confirm that you are wearing headphones.
 
-## Why the beat is not made by ACE-Step or Naadn Brahma
+## Why the beat is not made by a music model
 
-ACE-Step and Naadn Brahma generate music with a neural model. That music does not lock an exact frequency into each ear. This app needs that lock, so a built-in piece uses a pair of sine oscillators, and a file you open is shifted by a measured constant-hertz stage. Both run offline, with no GPU and no downloaded model.
-
-The beds are original synthesis in the spirit of those instruments. They are not recordings.
+A music model does not lock an exact frequency into each ear. This app adds two oscillators after the music is decoded. The recordings come from Pixabay under the Pixabay Content License. The shaped tones are original synthesis. Neither path uses a neural model to make the beat.
 
 ## Safety
 
@@ -43,7 +43,7 @@ npm start
 
 If the window does not open because the Electron binary is missing, download it with `node node_modules/electron/install.js` and run `npm start` again.
 
-`npm test` renders the sine pair and checks three things: the left channel peaks at 200 Hz, the right channel peaks at 240 Hz for a 40 Hz beat, and the loudness pulse is at the beat rate. It checks that a converted instrumental keeps 200 Hz and 500 Hz on the left and moves them to 240 Hz and 540 Hz on the right. It also checks that every built-in piece is finite, loops from silence to silence, and is copied identically to both ears.
+`npm test` checks the tone frequencies, and it renders the live audio graph inside Electron at 44100 Hz and once at 48000 Hz. A 200 Hz tone placed only in the left buffer stays in the left ear, a 500 Hz tone placed only in the right buffer stays in the right ear, and each ear's beat tone stays on its own side. It also decodes the five embedded recordings, checks that both ears get the same samples, and checks that a quiet opening keeps the tone down. Every shaped piece must be finite, and a short loop must join on the next sample.
 
 `npm run dev` opens the app with a live reload.
 

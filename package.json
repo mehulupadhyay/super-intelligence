@@ -1,8 +1,8 @@
 {
   "name": "super-intelligence",
   "productName": "Super Intelligence",
-  "version": "1.0.0",
-  "description": "A desktop studio that plays exact binaural tones under Indian instrumental beds.",
+  "version": "1.2.2",
+  "description": "A desktop studio that plays instrumental music with a quiet binaural tone under it.",
   "author": "mehulupadhyay",
   "license": "MIT",
   "private": true,
@@ -10,12 +10,12 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env ELECTRON_DEV=1 electron .\"",
-    "build": "vite build",
-    "start": "vite build && electron .",
-    "test": "node --test test/binaural.test.mjs",
-    "dist:win": "vite build && electron-builder --win --arm64 --dir",
-    "dist:mac": "vite build && electron-builder --mac --arm64 --dir",
-    "dist:linux": "vite build && electron-builder --linux --arm64 --dir"
+    "build": "node scripts/write-build-info.js && vite build",
+    "start": "node scripts/write-build-info.js && vite build && electron .",
+    "test": "node --test test/binaural.test.mjs test/ears.test.mjs",
+    "dist:win": "node scripts/write-build-info.js && vite build && electron-builder --win --arm64 --dir",
+    "dist:mac": "node scripts/write-build-info.js && vite build && electron-builder --mac --arm64 --dir",
+    "dist:linux": "node scripts/write-build-info.js && vite build && electron-builder --linux --arm64 --dir"
   },
   "dependencies": {
     "@fontsource/cormorant-garamond": "5.3.1",

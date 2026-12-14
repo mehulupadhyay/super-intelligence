@@ -1,6 +1,8 @@
-/** Dual-mono Indian beds. Both ears receive the identical sample.
- *  Pitch differences live only in the binaural pair, never in the bed.
+/** Mono Indian beds. The session plays the same bed in both ears.
+ *  The beat is a separate tone pair, not a shift of these samples.
  */
+
+import { seamlessLoop } from "./loop.js";
 
 export function renderBed(id, sampleRate = 44100) {
   if (id === "pure") {
@@ -53,14 +55,9 @@ function looped(sampleAt, period, sampleRate) {
     out[i] = sampleAt(i / sampleRate);
   }
   removeDc(out);
-  const fade = Math.min(Math.floor(sampleRate * 0.02), Math.floor(period / 8));
-  for (let i = 0; i < fade; i += 1) {
-    const weight = i / fade;
-    out[i] *= weight;
-    out[period - 1 - i] *= weight;
-  }
-  normalize(out, 0.9);
-  return out;
+  const blended = seamlessLoop(out, sampleRate);
+  normalize(blended, 0.9);
+  return blended;
 }
 
 function removeDc(data) {

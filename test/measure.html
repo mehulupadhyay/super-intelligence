@@ -1,0 +1,249 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ear measure</title>
+<script type="module">
+import { playSession } from "../src/audio/graph.js";
+import { decodeInstrumental } from "../src/audio/import.js";
+import { binauralPlan } from "../src/audio/plan.js";
+import { toneGainValue, toneRatio, rms } from "../src/audio/tones.js";
+
+const failures = [];
+function check(name, ok, detail) {
+  if (!ok) failures.push(`${name}: ${detail}`);
+}
+
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason;
+  window.require("electron").ipcRenderer.send("measure-result", {
+    ok: false,
+    failures: [String(reason && reason.stack ? reason.stack : reason)],
+  });
+});
+
+function goertzel(samples, sampleRate, freq) {
+  const k = Math.round((freq * samples.length) / sampleRate);
+  const coeff = 2 * Math.cos((2 * Math.PI * k) / samples.length);
+  let s1 = 0;
+  let s2 = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const s0 = samples[i] + coeff * s1 - s2;
+    s2 = s1;
+    s1 = s0;
+  }
+  return s1 * s1 + s2 * s2 - coeff * s1 * s2;
+}
+
+function sine(freq, amplitude, count, sampleRate) {
+  const data = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    data[i] = amplitude * Math.sin((2 * Math.PI * freq * i) / sampleRate);
+  }
+  return data;
+}
+
+function peak(samples) {
+  let max = 0;
+  for (let i = 0; i < samples.length; i += 1) max = Math.max(max, Math.abs(samples[i]));
+  return max;
+}
+
+async function render(music, plan, {
+  notch = false,
+  noise = false,
+  toneDb = -16,
+  musicGain = 0.8,
+  sampleRate = 44100,
+  seconds = 2,
+  toneEnvelope = null,
+  toneAmp = null,
+} = {}) {
+  const frames = Math.floor(sampleRate * seconds);
+  const ctx = new OfflineAudioContext(2, frames, sampleRate);
+  const musicRms = music ? (rms(music.left) + rms(music.right)) / 2 : 0;
+  const amp = toneAmp == null ? toneGainValue({ musicRms, musicGain, toneDb }) : toneAmp;
+  playSession(ctx, music, plan, {
+    notch,
+    noise,
+    musicGainValue: musicGain,
+    toneAmp: amp,
+    noiseAmp: noise ? musicRms * musicGain * 10 ** (-24 / 20) : 0,
+    attackSec: 0,
+    toneEnvelope,
+  });
+  const rendered = await ctx.startRendering();
+  return {
+    left: rendered.getChannelData(0),
+    right: rendered.getChannelData(1),
+    sampleRate,
+    toneAmp: amp,
+    musicGain,
+  };
+}
+
+function near(name, got, expected) {
+  const ratio = expected > 0 ? got / expected : 0;
+  check(name, ratio > 0.75 && ratio < 1.25, `got/expected ${ratio.toExponential(3)}`);
+}
+
+const sampleRate = 44100;
+const count = sampleRate * 2;
+const musicAmp = 0.2;
+const music = {
+  left: sine(200, musicAmp, count, sampleRate),
+  right: sine(500, musicAmp, count, sampleRate),
+};
+const plan = binauralPlan(15, 250);
+const played = await render(music, plan, { notch: false });
+const musicOut = musicAmp * played.musicGain;
+near("left keeps 200 Hz", goertzel(played.left, sampleRate, 200), goertzel(sine(200, musicOut, count, sampleRate), sampleRate, 200));
+near("right keeps 500 Hz", goertzel(played.right, sampleRate, 500), goertzel(sine(500, musicOut, count, sampleRate), sampleRate, 500));
+check("left has no right-ear music", goertzel(played.left, sampleRate, 200) > goertzel(played.left, sampleRate, 500) * 100, "500 Hz leaked into the left ear");
+check("right has no left-ear music", goertzel(played.right, sampleRate, 500) > goertzel(played.right, sampleRate, 200) * 100, "200 Hz leaked into the right ear");
+near("left tone is 242.5 Hz", goertzel(played.left, sampleRate, 242.5), goertzel(sine(242.5, played.toneAmp, count, sampleRate), sampleRate, 242.5));
+near("right tone is 257.5 Hz", goertzel(played.right, sampleRate, 257.5), goertzel(sine(257.5, played.toneAmp, count, sampleRate), sampleRate, 257.5));
+check("left tone stays left", goertzel(played.left, sampleRate, 242.5) > goertzel(played.left, sampleRate, 257.5) * 40, "right tone leaked left");
+check("right tone stays right", goertzel(played.right, sampleRate, 257.5) > goertzel(played.right, sampleRate, 242.5) * 40, "left tone leaked right");
+check("neither ear is silent", rms(played.left) > 0.02 && rms(played.right) > 0.02, `rms ${rms(played.left)} ${rms(played.right)}`);
+check("the sum does not clip", peak(played.left) < 0.99 && peak(played.right) < 0.99, `peak ${peak(played.left)} ${peak(played.right)}`);
+
+const notched = await render(music, plan, { notch: true });
+check("notch keeps left music", goertzel(notched.left, sampleRate, 200) > goertzel(notched.left, sampleRate, 500) * 50, "notch moved the left music");
+check("notch keeps right music", goertzel(notched.right, sampleRate, 500) > goertzel(notched.right, sampleRate, 200) * 50, "notch moved the right music");
+
+const same = binauralPlan(0, 250);
+const comparison = await render(music, same, { notch: false });
+near("comparison tone on the left", goertzel(comparison.left, sampleRate, 250), goertzel(sine(250, comparison.toneAmp, count, sampleRate), sampleRate, 250));
+near("comparison tone on the right", goertzel(comparison.right, sampleRate, 250), goertzel(sine(250, comparison.toneAmp, count, sampleRate), sampleRate, 250));
+check("comparison has no 15 Hz split", goertzel(comparison.left, sampleRate, 250) > goertzel(comparison.left, sampleRate, 242.5) * 40, "left comparison drifted");
+
+const tonesOnly = await render(null, plan, { notch: false });
+check("tones-only left", goertzel(tonesOnly.left, sampleRate, 242.5) > goertzel(tonesOnly.left, sampleRate, 257.5) * 40, "tones-only left is not 242.5 Hz");
+check("tones-only right", goertzel(tonesOnly.right, sampleRate, 257.5) > goertzel(tonesOnly.right, sampleRate, 242.5) * 40, "tones-only right is not 257.5 Hz");
+check("tones-only both audible", rms(tonesOnly.left) > 0.02 && rms(tonesOnly.right) > 0.02, "a tone ear is silent");
+
+const gamma = binauralPlan(40, 340);
+const noisy = await render(music, gamma, { noise: true, musicGain: 0.8 });
+const quiet = await render(music, gamma, { noise: false, musicGain: 0.8 });
+check("noise reaches both ears", rms(noisy.left) > rms(quiet.left) && rms(noisy.right) > rms(quiet.right), "noise missed an ear");
+check("noise stays balanced", rms(noisy.left) / rms(noisy.right) > 0.8 && rms(noisy.left) / rms(noisy.right) < 1.25, `balance ${rms(noisy.left) / rms(noisy.right)}`);
+
+const full = new Float32Array(count);
+full.fill(1);
+const open = new Float32Array(count);
+const held = await render(music, plan, { toneEnvelope: full });
+const duckedTone = await render(music, plan, { toneEnvelope: open });
+near("a full envelope keeps the left tone", goertzel(held.left, sampleRate, 242.5), goertzel(sine(242.5, held.toneAmp, count, sampleRate), sampleRate, 242.5));
+check("a zero envelope removes the left tone", goertzel(duckedTone.left, sampleRate, 242.5) < goertzel(held.left, sampleRate, 242.5) * 0.01, "the envelope did not control the tone");
+
+const rate48 = 48000;
+const count48 = rate48 * 2;
+const music48 = {
+  left: sine(200, musicAmp, count48, rate48),
+  right: sine(500, musicAmp, count48, rate48),
+};
+const played48 = await render(music48, plan, { sampleRate: rate48 });
+check("48000 left keeps 200 Hz", goertzel(played48.left, rate48, 200) > goertzel(played48.left, rate48, 500) * 100, "500 Hz leaked at 48000");
+check("48000 right keeps 500 Hz", goertzel(played48.right, rate48, 500) > goertzel(played48.right, rate48, 200) * 100, "200 Hz leaked at 48000");
+check("48000 left tone stays left", goertzel(played48.left, rate48, 242.5) > goertzel(played48.left, rate48, 257.5) * 40, "right tone leaked at 48000");
+check("48000 right tone stays right", goertzel(played48.right, rate48, 257.5) > goertzel(played48.right, rate48, 242.5) * 40, "left tone leaked at 48000");
+
+function windowRms(data, rate, startSec, durSec) {
+  const start = Math.floor(startSec * rate);
+  const end = Math.min(data.length, Math.floor((startSec + durSec) * rate));
+  if (end - start < 8) return 0;
+  let energy = 0;
+  for (let i = start; i < end; i += 1) energy += data[i] * data[i];
+  return Math.sqrt(energy / (end - start));
+}
+
+function meanRange(data, rate, startSec, durSec) {
+  const start = Math.floor(startSec * rate);
+  const end = Math.min(data.length, Math.floor((startSec + durSec) * rate));
+  let total = 0;
+  for (let i = start; i < end; i += 1) total += data[i];
+  return total / (end - start);
+}
+
+function seamRatio(data) {
+  const steps = [];
+  const stride = Math.max(1, Math.floor(data.length / 20000));
+  for (let i = 0; i + 1 < data.length; i += stride) steps.push(Math.abs(data[i + 1] - data[i]));
+  steps.sort((a, b) => a - b);
+  const typical = steps[Math.floor(steps.length / 2)] || 1e-8;
+  return Math.abs(data[0] - data[data.length - 1]) / typical;
+}
+
+const fs = window.require("fs");
+const path = window.require("path");
+const musicDir = path.resolve(process.cwd(), "public", "music");
+const files = fs.readdirSync(musicDir).filter((name) => name.endsWith(".mp3")).sort();
+check("five recordings are embedded", files.length === 5, files.join(", "));
+const recordings = [];
+let ducked = 0;
+for (const name of files) {
+  const bytes = fs.readFileSync(path.join(musicDir, name));
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  const decoded = await decodeInstrumental(copy);
+  let mismatch = -1;
+  for (let i = 0; i < decoded.left.length; i += 1) {
+    if (decoded.left[i] !== decoded.right[i]) {
+      mismatch = i;
+      break;
+    }
+  }
+  check(`${name} is one mix in both ears`, mismatch < 0, `sample ${mismatch} differs`);
+  const join = seamRatio(decoded.left);
+  check(`${name} loop join is smooth`, join < 2, `seam/step ${join}`);
+  const rate = decoded.sampleRate;
+  const head = windowRms(decoded.left, rate, 0.5, 1);
+  const body = windowRms(decoded.left, rate, 8, 1);
+  const ratio = toneRatio(decoded.left, rate);
+  const early = meanRange(ratio, rate, 0.5, 1);
+  const late = meanRange(ratio, rate, 8, 1);
+  const quietOpening = head < body * 0.25 && body > 1e-4;
+  if (quietOpening) {
+    ducked += 1;
+    check(`${name} keeps the tone under the quiet opening`, early < late * 0.5 && late > 0.4, `early ${early} late ${late} head ${head} body ${body}`);
+  }
+  const start = Math.floor(8 * rate);
+  const sliceLen = Math.min(rate * 2, decoded.left.length - start);
+  const slice = decoded.left.subarray(start, start + sliceLen);
+  const env = ratio.subarray(start, start + sliceLen);
+  const fullRms = rms(decoded.left);
+  const musicGain = 0.656;
+  const amp = toneGainValue({ musicRms: fullRms, musicGain, toneDb: -16 });
+  const heard = await render({ left: slice, right: slice }, plan, {
+    sampleRate: rate,
+    seconds: sliceLen / rate,
+    toneEnvelope: env,
+    toneAmp: amp,
+    musicGain,
+  });
+  const ownLeft = goertzel(heard.left, rate, 242.5);
+  const leakLeft = goertzel(heard.left, rate, 257.5);
+  const ownRight = goertzel(heard.right, rate, 257.5);
+  const leakRight = goertzel(heard.right, rate, 242.5);
+  check(`${name} left tone stays left`, ownLeft > leakLeft * 40, `ratio ${ownLeft / leakLeft}`);
+  check(`${name} right tone stays right`, ownRight > leakRight * 40, `ratio ${ownRight / leakRight}`);
+  const balance = rms(heard.left) / rms(heard.right);
+  check(`${name} ears stay within 1 dB`, balance > 10 ** (-1 / 20) && balance < 10 ** (1 / 20), `balance ${balance}`);
+  check(`${name} does not clip`, peak(heard.left) < 0.99 && peak(heard.right) < 0.99, `peak ${peak(heard.left)} ${peak(heard.right)}`);
+  recordings.push({ name, join, head, body, early, late, quietOpening, balance, peak: Math.max(peak(heard.left), peak(heard.right)) });
+}
+check("at least three recordings duck a quiet opening", ducked >= 3, `${ducked} ducked`);
+
+const payload = {
+  ok: failures.length === 0,
+  failures,
+  leftRms: rms(played.left),
+  rightRms: rms(played.right),
+  left200over500: goertzel(played.left, sampleRate, 200) / goertzel(played.left, sampleRate, 500),
+  right500over200: goertzel(played.right, sampleRate, 500) / goertzel(played.right, sampleRate, 200),
+  rate48left200over500: goertzel(played48.left, rate48, 200) / goertzel(played48.left, rate48, 500),
+  recordingCount: files.length,
+  ducked,
+  recordings,
+};
+window.require("electron").ipcRenderer.send("measure-result", payload);
+</script>

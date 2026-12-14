@@ -1,17 +1,20 @@
 import { assertSession, BEDS, IMPORTED_BED_ID } from "./plan.js";
 import { renderBed } from "./beds.js";
+import { decodeInstrumental } from "./import.js";
+import { resampleLinear } from "./resample.js";
+import { noiseGainValue, rms, sameInBothEars, toneGainValue, toneRatio } from "./tones.js";
+import { playSession } from "./graph.js";
 
-const TONE_MAX = 0.08;
-const BED_MAX = 0.18;
-const IMPORTED_MAX = 0.45;
-const FADE_IN = 5;
-const FADE_OUT = 6;
+const MUSIC_MAX = 0.82;
+const ATTACK = 0.22;
 
 const bedCache = new Map();
+const fileCache = new Map();
 
 export function warmBeds(sampleRate) {
   for (const bed of BEDS) {
-    if (bed.id !== "pure") bedBuffer(bed.id, sampleRate);
+    if (bed.file || bed.id === "pure") continue;
+    bedBuffer(bed.id, sampleRate);
   }
 }
 
@@ -25,136 +28,109 @@ function bedBuffer(id, sampleRate) {
   return samples;
 }
 
-/** Live session. The beat is two sine oscillators, one per ear. */
+/** Live session. Both ears hear the music. A pure tone in each ear carries the beat. */
 export class SessionEngine {
   constructor() {
     this.ctx = null;
     this.onEnd = null;
     this.reason = null;
+    this.generation = 0;
   }
 
   get running() {
     return Boolean(this.ctx);
   }
 
-  async start({ goalId, beatHz, durationSec, bedId, tone, bedLevel, date, onEnd, imported }) {
+  async start({
+    goalId,
+    beatHz,
+    durationSec,
+    bedId,
+    bedLevel,
+    toneDb,
+    notch,
+    noise,
+    comparison,
+    date,
+    onEnd,
+    imported,
+  }) {
     if (this.ctx) {
       throw new Error("A session is already playing.");
     }
-    const session = assertSession({ goalId, beatHz, durationSec, bedId, date });
+    const session = assertSession({ goalId, beatHz, durationSec, bedId, date, comparison });
     const usingImport = session.bedId === IMPORTED_BED_ID;
-    if (usingImport) {
-      if (!imported?.left?.length || imported.left.length !== imported.right?.length) {
-        throw new Error("Convert an instrumental track before you start.");
-      }
-      if (imported.beatHz !== session.plan.beatHz) {
-        throw new Error("The track is still converting to this beat.");
-      }
+    if (usingImport && !imported?.left?.length) {
+      throw new Error("Choose an instrumental track before you start.");
     }
+    const bed = BEDS.find((item) => item.id === session.bedId);
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx({ latencyHint: "interactive" });
     const resumePromise = ctx.resume();
-
-    const plan = session.plan;
-    const toneGain = ctx.createGain();
-    const bedGain = ctx.createGain();
-    keepStereo(toneGain);
-    keepStereo(bedGain);
-    let oscL = null;
-    let oscR = null;
-    let bedSource = null;
-
-    if (usingImport) {
-      const buffer = ctx.createBuffer(2, imported.left.length, imported.sampleRate);
-      buffer.copyToChannel(imported.left, 0);
-      buffer.copyToChannel(imported.right, 1);
-      bedSource = ctx.createBufferSource();
-      bedSource.buffer = buffer;
-      bedSource.loop = true;
-      bedSource.connect(bedGain);
-      bedSource.start();
-    } else {
-      const merger = ctx.createChannelMerger(2);
-      oscL = ctx.createOscillator();
-      oscR = ctx.createOscillator();
-      oscL.type = "sine";
-      oscR.type = "sine";
-      oscL.frequency.value = plan.leftHz;
-      oscR.frequency.value = plan.rightHz;
-      const gainL = ctx.createGain();
-      const gainR = ctx.createGain();
-      gainL.gain.value = 1;
-      gainR.gain.value = 1;
-      oscL.connect(gainL);
-      oscR.connect(gainR);
-      gainL.connect(merger, 0, 0);
-      gainR.connect(merger, 0, 1);
-      merger.connect(toneGain);
-      if (bedId !== "pure") {
-        const samples = bedBuffer(bedId, ctx.sampleRate);
-        const buffer = ctx.createBuffer(2, samples.length, ctx.sampleRate);
-        buffer.copyToChannel(samples, 0);
-        buffer.copyToChannel(samples, 1);
-        bedSource = ctx.createBufferSource();
-        bedSource.buffer = buffer;
-        bedSource.loop = true;
-        bedSource.connect(bedGain);
-        bedSource.start();
-      }
-      const nowTones = ctx.currentTime;
-      oscL.start(nowTones);
-      oscR.start(nowTones);
-    }
-
-    const master = ctx.createGain();
-    master.gain.value = 1;
-    keepStereo(master);
-    const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -18;
-    compressor.knee.value = 8;
-    compressor.ratio.value = 6;
-    compressor.attack.value = 0.005;
-    compressor.release.value = 0.2;
-    toneGain.connect(master);
-    bedGain.connect(master);
-    master.connect(compressor);
-    compressor.connect(ctx.destination);
-
-    const bedMax = usingImport ? IMPORTED_MAX : BED_MAX;
-    const now = ctx.currentTime;
-    toneGain.gain.setValueAtTime(0, now);
-    toneGain.gain.linearRampToValueAtTime(usingImport ? 0 : level(tone, TONE_MAX), now + FADE_IN);
-    bedGain.gain.setValueAtTime(0, now);
-    const bedTarget = !usingImport && bedId === "pure" ? 0 : level(bedLevel, bedMax);
-    bedGain.gain.linearRampToValueAtTime(bedTarget, now + FADE_IN);
-
+    const generation = this.generation + 1;
+    this.generation = generation;
     this.ctx = ctx;
-    this.oscL = oscL;
-    this.oscR = oscR;
-    this.bedSource = bedSource;
-    this.toneGain = toneGain;
-    this.bedGain = bedGain;
-    this.bedMax = bedMax;
-    this.imported = usingImport;
     this.onEnd = onEnd;
     this.reason = null;
     this.stopping = false;
-    this.plan = plan;
-    this.startedAt = now;
-    this.durationSec = session.durationSec;
-    const fadeAt = Math.max(FADE_IN, session.durationSec - FADE_OUT);
-    this.timer = window.setTimeout(() => this.stop("complete"), fadeAt * 1000);
-    await resumePromise;
-    return session;
+
+    try {
+      const music = session.bedId === "pure" ? null : await loadMusic(ctx, session, bed, imported);
+      await resumePromise;
+      if (generation !== this.generation || !this.ctx) {
+        const cancelled = new Error("The session was stopped.");
+        cancelled.code = "CANCELLED";
+        throw cancelled;
+      }
+      const useNotch = Boolean(notch) && Boolean(music);
+      const useNoise = Boolean(noise) && session.goal.noise && !session.plan.comparison;
+      const musicGainValue = level(bedLevel, MUSIC_MAX);
+      const musicRms = music ? (rms(music.left) + rms(music.right)) / 2 : 0;
+      this.musicRms = musicRms;
+      this.toneDb = toneDb;
+      this.bedMax = MUSIC_MAX;
+      const toneAmp = toneGainValue({ musicRms, musicGain: musicGainValue, toneDb });
+      const nodes = playSession(ctx, music, session.plan, {
+        notch: useNotch,
+        noise: useNoise,
+        musicGainValue,
+        toneAmp,
+        noiseAmp: useNoise ? noiseGainValue({ musicRms, musicGain: musicGainValue }) : 0,
+        toneEnvelope: music ? toneRatio(music.left, ctx.sampleRate) : null,
+      });
+      this.musicGains = nodes.musicGains;
+      this.toneGains = nodes.toneGains;
+      this.toneScale = nodes.toneScale;
+      this.noiseGain = nodes.noiseGain;
+      this.master = nodes.master;
+      this.nodes = nodes;
+      this.startedAt = ctx.currentTime;
+      this.durationSec = session.durationSec;
+      const hold = Math.max(ATTACK, session.durationSec - 0.4);
+      this.timer = window.setTimeout(() => this.stop("complete"), hold * 1000);
+      return session;
+    } catch (error) {
+      if (generation === this.generation) {
+        this.ctx = null;
+        try { await ctx.close(); } catch { /* already closed */ }
+      }
+      throw error;
+    }
   }
 
-  setTone(tone) {
-    if (this.imported) return;
-    this.ramp(this.toneGain, level(tone, TONE_MAX));
-  }
+  setTone() {}
 
   setBedLevel(bedLevel) {
-    this.ramp(this.bedGain, level(bedLevel, this.bedMax || BED_MAX));
+    if (!this.musicGains?.length || !this.ctx || this.stopping) return;
+    const target = level(bedLevel, this.bedMax || MUSIC_MAX);
+    for (const gainNode of this.musicGains) this.ramp(gainNode, target);
+    applyToneGains(this, target);
+  }
+
+  setToneDb(toneDb) {
+    this.toneDb = toneDb;
+    if (!this.ctx || this.stopping) return;
+    applyToneGains(this);
   }
 
   ramp(gainNode, value) {
@@ -166,47 +142,94 @@ export class SessionEngine {
   }
 
   stop(reason = "stopped") {
-    if (!this.ctx || this.stopping) return;
+    if (!this.ctx) return;
+    const immediate = reason === "stopped" || reason === "night";
+    if (this.stopping && !immediate) return;
     this.stopping = true;
     this.reason = reason;
+    this.generation += 1;
     window.clearTimeout(this.timer);
+    if (immediate) {
+      this.silenceNow();
+      return;
+    }
     const ctx = this.ctx;
-    const t = ctx.currentTime;
-    rampDown(this.toneGain, t, FADE_OUT);
-    rampDown(this.bedGain, t, FADE_OUT);
+    const gain = this.master;
+    try {
+      const time = ctx.currentTime;
+      gain.gain.cancelScheduledValues(time);
+      gain.gain.setValueAtTime(gain.gain.value, time);
+      gain.gain.linearRampToValueAtTime(0, time + 0.35);
+    } catch {
+      this.silenceNow();
+      return;
+    }
+    window.setTimeout(() => this.silenceNow(), 380);
+  }
+
+  silenceNow() {
+    const ctx = this.ctx;
+    if (!ctx) return;
     const finish = this.onEnd;
+    const reason = this.reason || "stopped";
     this.onEnd = null;
-    window.setTimeout(() => {
-      try {
-        this.oscL?.stop();
-        this.oscR?.stop();
-        this.bedSource?.stop();
-      } catch {
-        /* already stopped */
-      }
-      ctx.close();
-      this.ctx = null;
-      this.stopping = false;
-      finish?.(reason);
-    }, FADE_OUT * 1000 + 40);
+    this.ctx = null;
+    try { this.master.gain.value = 0; } catch { /* node already gone */ }
+    for (const node of this.nodes?.sources || []) {
+      try { node.stop(); } catch { /* already stopped */ }
+    }
+    ctx.close();
+    this.nodes = null;
+    this.musicGains = null;
+    this.master = null;
+    this.toneGains = null;
+    this.toneScale = null;
+    this.noiseGain = null;
+    this.stopping = false;
+    finish?.(reason);
   }
 }
 
-function keepStereo(node) {
-  node.channelCountMode = "explicit";
-  node.channelCount = 2;
+function applyToneGains(engine, musicGain) {
+  const gain = musicGain ?? engine.musicGains?.[0]?.gain.value ?? 0;
+  const tone = toneGainValue({ musicRms: engine.musicRms, musicGain: gain, toneDb: engine.toneDb });
+  if (engine.toneScale) engine.toneScale.gain.value = tone;
+  else for (const node of engine.toneGains || []) node.gain.value = tone;
+  if (engine.noiseGain) {
+    engine.noiseGain.gain.value = noiseGainValue({ musicRms: engine.musicRms, musicGain: gain });
+  }
+}
+
+async function loadMusic(ctx, session, bed, imported) {
+  if (session.bedId === IMPORTED_BED_ID) {
+    return sameInBothEars(
+      resampleLinear(imported.left, imported.sampleRate, ctx.sampleRate),
+      resampleLinear(imported.right || imported.left, imported.sampleRate, ctx.sampleRate),
+    );
+  }
+  if (bed?.file) {
+    const decoded = await loadRecording(bed.file, ctx.sampleRate);
+    return sameInBothEars(decoded.left, decoded.right);
+  }
+  const mono = bedBuffer(session.bedId, ctx.sampleRate);
+  return sameInBothEars(mono, mono);
+}
+
+async function loadRecording(file, sampleRate) {
+  let decoded = fileCache.get(file);
+  if (!decoded) {
+    const response = await fetch(file);
+    if (!response.ok) throw new Error("That recording could not be loaded.");
+    decoded = await decodeInstrumental(await response.arrayBuffer());
+    fileCache.set(file, decoded);
+  }
+  return {
+    left: resampleLinear(decoded.left, decoded.sampleRate, sampleRate),
+    right: resampleLinear(decoded.right, decoded.sampleRate, sampleRate),
+  };
 }
 
 function level(value, max) {
   const amount = Math.min(1, Math.max(0, Number(value) || 0));
   return amount * max;
 }
-
-function rampDown(gainNode, time, seconds) {
-  if (!gainNode) return;
-  const gain = gainNode.gain;
-  gain.cancelScheduledValues(time);
-  gain.setValueAtTime(gain.value, time);
-  gain.linearRampToValueAtTime(0, time + seconds);
-}
-

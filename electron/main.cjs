@@ -1,4 +1,5 @@
-const { app, BrowserWindow, session } = require("electron");
+const { app, BrowserWindow, ipcMain, session, shell } = require("electron");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -108,6 +109,97 @@ function createWindow() {
     });
   }
   return window;
+}
+
+function readBuild() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, "build-info.json"), "utf8"));
+  } catch {
+    return { version: app.getVersion(), sha: "", repo: "mehulupadhyay/super-intelligence" };
+  }
+}
+
+function findRepo() {
+  let dir = __dirname;
+  if (dir.includes("app.asar")) dir = path.dirname(dir.split("app.asar")[0]);
+  for (let i = 0; i < 8; i += 1) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return "C:\\Users\\mehul\\Development\\super-intelligence";
+}
+
+ipcMain.handle("build-info", () => readBuild());
+
+ipcMain.handle("open-external", (_event, url) => {
+  if (typeof url === "string" && url.startsWith("https://")) return shell.openExternal(url);
+  return false;
+});
+
+ipcMain.handle("check-update", async () => {
+  const local = readBuild();
+  const response = await fetch("https://api.github.com/repos/mehulupadhyay/super-intelligence/commits/master", {
+    headers: {
+      "User-Agent": "SuperIntelligence",
+      Accept: "application/vnd.github+json",
+    },
+  });
+  if (!response.ok) throw new Error("Could not reach the repository.");
+  const body = await response.json();
+  const remoteSha = body.sha || "";
+  return {
+    version: local.version,
+    localSha: local.sha || "",
+    remoteSha,
+    updateAvailable: Boolean(remoteSha) && remoteSha !== local.sha,
+    message: body.commit?.message?.split("\n")[0] || "",
+  };
+});
+
+ipcMain.handle("install-update", () => {
+  const repo = findRepo();
+  const exe = process.execPath;
+  const log = path.join(os.tmpdir(), "super-intelligence-update.txt");
+  const script = path.join(os.tmpdir(), "super-intelligence-update.ps1");
+  const ps1 = `
+$ErrorActionPreference = "Continue"
+$log = ${psQuote(log)}
+$repo = ${psQuote(repo)}
+$exe = ${psQuote(exe)}
+function Note($m) { "$(Get-Date -Format o) $m" | Add-Content -Path $log }
+Note "update started"
+for ($i = 0; $i -lt 45; $i++) {
+  $alive = Get-Process -Name "super-intelligence" -ErrorAction SilentlyContinue
+  if (-not $alive) { break }
+  Start-Sleep -Seconds 1
+}
+Set-Location $repo
+Note "fetch"
+git fetch origin master
+if ($LASTEXITCODE -ne 0) { Note "fetch failed"; Start-Process $exe; exit 1 }
+git pull --ff-only origin master
+if ($LASTEXITCODE -ne 0) { Note "pull failed. Local edits are still in the folder."; Start-Process $exe; exit 1 }
+Note "build"
+npm run dist:win
+if ($LASTEXITCODE -ne 0) { Note "build failed"; Start-Process $exe; exit 1 }
+Note "relaunch"
+Start-Process (Join-Path $repo "release\\win-arm64-unpacked\\super-intelligence.exe")
+`;
+  fs.writeFileSync(script, ps1);
+  const child = spawn("pwsh", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  child.unref();
+  app.quit();
+  return { started: true };
+});
+
+function psQuote(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 app.whenReady().then(() => {
